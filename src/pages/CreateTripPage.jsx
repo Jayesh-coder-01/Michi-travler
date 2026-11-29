@@ -145,6 +145,72 @@ export default function CreateTripPage() {
       .finally(() => setLoadingExisting(false));
   }, [editId, showToast]);
 
+  const handleRouteStartChange = (nextVal) => {
+    const prevVal = routeStart;
+    setRouteStart(nextVal);
+    setStops((prev) => {
+      if (prev.length === 0) return prev;
+      const first = prev[0];
+      if (first.name === prevVal || first.name === 'Kyoto' || !first.name.trim()) {
+        return [
+          { ...first, name: nextVal, lat: null, lng: null },
+          ...prev.slice(1),
+        ];
+      }
+      return prev;
+    });
+  };
+
+  const handleRouteMidChange = (nextVal) => {
+    const prevVal = routeMid;
+    setRouteMid(nextVal);
+    setStops((prev) => {
+      if (prev.length < 3) return prev;
+      const midIdx = 1;
+      const mid = prev[midIdx];
+      if (mid.name === prevVal || mid.name === 'Ohara' || !mid.name.trim()) {
+        return prev.map((s, i) =>
+          i === midIdx ? { ...s, name: nextVal, lat: null, lng: null } : s
+        );
+      }
+      return prev;
+    });
+  };
+
+  const handleRouteEndChange = (nextVal) => {
+    const prevVal = routeEnd;
+    setRouteEnd(nextVal);
+    setStops((prev) => {
+      if (prev.length < 2) return prev;
+      const lastIdx = prev.length - 1;
+      const last = prev[lastIdx];
+      if (last.name === prevVal || last.name === 'Kurama' || !last.name.trim()) {
+        return prev.map((s, i) =>
+          i === lastIdx ? { ...s, name: nextVal, lat: null, lng: null } : s
+        );
+      }
+      return prev;
+    });
+  };
+
+  const handleDaysChange = (nextVal) => {
+    const prevDayStr = `DAY ${String(Number(days) || 1).padStart(2, '0')}`;
+    const nextDayNum = Math.max(1, Number(nextVal) || 1);
+    const nextDayStr = `DAY ${String(nextDayNum).padStart(2, '0')}`;
+    setDays(nextVal);
+    setStops((prev) => {
+      if (prev.length < 2) return prev;
+      const lastIdx = prev.length - 1;
+      const last = prev[lastIdx];
+      if (last.day === prevDayStr || last.day === 'DAY 05') {
+        return prev.map((s, i) =>
+          i === lastIdx ? { ...s, day: nextDayStr } : s
+        );
+      }
+      return prev;
+    });
+  };
+
   const buildPayload = (statusOverride) => ({
     title: title.trim() || 'Untitled Journey',
     tag: category,
@@ -599,7 +665,7 @@ export default function CreateTripPage() {
                 <input
                   type="text"
                   value={routeStart}
-                  onChange={(e) => setRouteStart(e.target.value)}
+                  onChange={(e) => handleRouteStartChange(e.target.value)}
                   className="mt-2 h-11 w-full rounded-xl border border-[var(--input)] bg-[var(--background)] px-4 text-sm text-[var(--foreground)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </div>
@@ -611,7 +677,7 @@ export default function CreateTripPage() {
                 <input
                   type="text"
                   value={routeMid}
-                  onChange={(e) => setRouteMid(e.target.value)}
+                  onChange={(e) => handleRouteMidChange(e.target.value)}
                   className="mt-2 h-11 w-full rounded-xl border border-[var(--input)] bg-[var(--background)] px-4 text-sm text-[var(--foreground)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </div>
@@ -623,7 +689,7 @@ export default function CreateTripPage() {
                 <input
                   type="text"
                   value={routeEnd}
-                  onChange={(e) => setRouteEnd(e.target.value)}
+                  onChange={(e) => handleRouteEndChange(e.target.value)}
                   className="mt-2 h-11 w-full rounded-xl border border-[var(--input)] bg-[var(--background)] px-4 text-sm text-[var(--foreground)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </div>
@@ -637,7 +703,7 @@ export default function CreateTripPage() {
                   min={1}
                   max={365}
                   value={days}
-                  onChange={(e) => setDays(e.target.value)}
+                  onChange={(e) => handleDaysChange(e.target.value)}
                   className="mt-2 h-11 w-full rounded-xl border border-[var(--input)] bg-[var(--background)] px-4 text-sm text-[var(--foreground)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </div>
