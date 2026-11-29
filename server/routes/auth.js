@@ -206,21 +206,7 @@ export function createAuthRouter(db) {
       );
 
       const resetUrl = `${cfg.publicAppUrl}/login?mode=reset-confirm&token=${rawToken}`;
-      if (cfg.resendApiKey) {
-        await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${cfg.resendApiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: cfg.emailFrom,
-            to: userRow.email,
-            subject: 'Reset your MICHI password',
-            html: `<p>Hi ${userRow.name},</p><p>Reset your MICHI password using the link below (valid for 1 hour):</p><p><a href="${resetUrl}">${resetUrl}</a></p>`,
-          }),
-        }).catch(() => {});
-      } else if (!cfg.isProd) {
+      if (!cfg.isProd) {
         devResetUrl = resetUrl;
       }
     }

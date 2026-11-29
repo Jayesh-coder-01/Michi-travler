@@ -59,8 +59,6 @@ export function getConfig() {
     groqModel: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
-    resendApiKey: process.env.RESEND_API_KEY || '',
-    emailFrom: process.env.EMAIL_FROM || 'MICHI <noreply@michi.travel>',
     frontendOrigins: (process.env.FRONTEND_URL || '')
       .split(',')
       .map((s) => s.trim())

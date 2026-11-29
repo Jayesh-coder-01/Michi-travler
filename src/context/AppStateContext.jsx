@@ -1,21 +1,8 @@
-import { createContext, useContext, useEffect, useState } from 'react';
-import {
-  INITIAL_COMMENTS,
-  JOURNEYS as INITIAL_JOURNEYS,
-  PROFILE_USER as INITIAL_PROFILE,
-} from '../data/journeys';
-import { apiUrl } from '../lib/api';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { JOURNEYS as INITIAL_JOURNEYS } from '../data/journeys';
+import { apiFetch } from '../lib/api';
 
 const AppStateContext = createContext(null);
-
-function loadStorage(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 export function AppStateProvider({ children }) {
   const [dark, setDark] = useState(() => {
@@ -23,27 +10,10 @@ export function AppStateProvider({ children }) {
     return localStorage.getItem('michi-theme') === 'dark';
   });
 
-  const [journeys, setJourneys] = useState(() =>
-    loadStorage('michi-journeys', INITIAL_JOURNEYS)
-  );
-  const [bookmarkedIds, setBookmarkedIds] = useState(() =>
-    loadStorage('michi-bookmarks', [])
-  );
-  const [likedIds, setLikedIds] = useState(() =>
-    loadStorage('michi-likes', [])
-  );
-  const [followedAuthors, setFollowedAuthors] = useState(() =>
-    loadStorage('michi-following', [])
-  );
-  const [profile, setProfile] = useState(() =>
-    loadStorage('michi-profile', INITIAL_PROFILE)
-  );
-  const [isSignedIn, setIsSignedIn] = useState(() =>
-    loadStorage('michi-signed-in', false)
-  );
-  const [commentsByJourney, setCommentsByJourney] = useState(() =>
-    loadStorage('michi-comments', INITIAL_COMMENTS)
-  );
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [journeys, setJourneys] = useState(INITIAL_JOURNEYS);
+  const [stats, setStats] = useState({ users: 5, journeys: 5, stops: 15 });
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -57,156 +27,201 @@ export function AppStateProvider({ children }) {
     }
   }, [dark]);
 
-  // Hydrate from SQLite backend when available
-  useEffect(() => {
-    let active = true;
-    fetch(apiUrl('/api/bootstrap'))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        if (Array.isArray(data.journeys)) setJourneys(data.journeys);
-        if (data.profile) setProfile(data.profile);
-        if (data.commentsByJourney) setCommentsByJourney(data.commentsByJourney);
-        if (Array.isArray(data.bookmarkedIds))
-          setBookmarkedIds(data.bookmarkedIds);
-        if (Array.isArray(data.likedIds)) setLikedIds(data.likedIds);
-        if (Array.isArray(data.followedAuthors))
-          setFollowedAuthors(data.followedAuthors);
-      })
-      .catch(() => {
-        // Fallback silently to localStorage when running frontend-only
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const showToast = (message) => {
+  const showToast = useCallback((message) => {
     setToast(message);
     setTimeout(() => {
       setToast((current) => (current === message ? null : current));
     }, 2800);
-  };
+  }, []);
+
+  const refreshJourneys = useCallback(async () => {
+    try {
+      const data = await apiFetch('/api/journeys?limit=12');
+      if (Array.isArray(data.items)) {
+        setJourneys(data.items);
+      }
+    } catch {
+      // Keep fallback seed journeys if backend is offline
+    }
+  }, []);
+
+  const refreshAuth = useCallback(async () => {
+    try {
+      const data = await apiFetch('/api/auth/me');
+      setUser(data.user || null);
+    } catch {
+      setUser(null);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshAuth();
+    refreshJourneys();
+    apiFetch('/api/stats')
+      .then((d) => setStats(d))
+      .catch(() => {});
+  }, [refreshAuth, refreshJourneys]);
 
   const toggleTheme = () => setDark((prev) => !prev);
 
-  const toggleBookmark = (id) => {
-    setBookmarkedIds((prev) => {
-      const exists = prev.includes(id);
-      const next = exists ? prev.filter((item) => item !== id) : [...prev, id];
-      localStorage.setItem('michi-bookmarks', JSON.stringify(next));
-      showToast(exists ? 'Removed from saved paths' : 'Saved to your atlas');
-      return next;
-    });
-    fetch(apiUrl(`/api/journeys/${encodeURIComponent(id)}/bookmark`), {
+  const register = async (payload) => {
+    const data = await apiFetch('/api/auth/register', {
       method: 'POST',
-    }).catch(() => {});
+      body: payload,
+    });
+    setUser(data.user);
+    await refreshJourneys();
+    showToast(`Welcome to MICHI, ${data.user.name.split(' ')[0]}!`);
+    return data.user;
   };
 
-  const toggleLike = (id) => {
-    setLikedIds((prev) => {
-      const next = prev.includes(id)
-        ? prev.filter((item) => item !== id)
-        : [...prev, id];
-      localStorage.setItem('michi-likes', JSON.stringify(next));
-      return next;
-    });
-    fetch(apiUrl(`/api/journeys/${encodeURIComponent(id)}/like`), {
+  const login = async (payload) => {
+    const data = await apiFetch('/api/auth/login', {
       method: 'POST',
-    }).catch(() => {});
-  };
-
-  const toggleFollow = (handle) => {
-    setFollowedAuthors((prev) => {
-      const exists = prev.includes(handle);
-      const next = exists ? prev.filter((h) => h !== handle) : [...prev, handle];
-      localStorage.setItem('michi-following', JSON.stringify(next));
-      showToast(exists ? `Unfollowed ${handle}` : `Following ${handle}`);
-      return next;
+      body: payload,
     });
-    fetch(apiUrl('/api/follow'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ handle }),
-    }).catch(() => {});
+    setUser(data.user);
+    await refreshJourneys();
+    showToast(`Welcome back, ${data.user.name.split(' ')[0]}`);
+    return data.user;
   };
 
-  const addJourney = (newJourney) => {
-    setJourneys((prev) => {
-      const next = [newJourney, ...prev];
-      localStorage.setItem('michi-journeys', JSON.stringify(next));
-      return next;
-    });
-    showToast('Journey published to MICHI!');
-    fetch(apiUrl('/api/journeys'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newJourney),
-    }).catch(() => {});
-  };
-
-  const updateProfile = (updates) => {
-    setProfile((prev) => {
-      const initials = (updates.name || prev.name)
-        .split(' ')
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0].toUpperCase())
-        .join('');
-      const next = { ...prev, ...updates, initials: initials || prev.initials };
-      localStorage.setItem('michi-profile', JSON.stringify(next));
-      return next;
-    });
-    showToast('Profile updated');
-    fetch(apiUrl('/api/profile'), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updates),
-    }).catch(() => {});
-  };
-
-  const signIn = (name) => {
-    setIsSignedIn(true);
-    localStorage.setItem('michi-signed-in', 'true');
-    if (name && name.trim()) {
-      updateProfile({ name: name.trim() });
-    } else {
-      showToast('Welcome back to MICHI');
-    }
-  };
-
-  const signOut = () => {
-    setIsSignedIn(false);
-    localStorage.setItem('michi-signed-in', 'false');
+  const logout = async () => {
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setUser(null);
+    await refreshJourneys();
     showToast('Signed out');
   };
 
-  const addComment = (journeyId, text) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const entry = {
-      id: `c-${Date.now()}`,
-      author: profile.name,
-      handle: profile.handle,
-      text: trimmed,
-      time: 'Just now',
-    };
-    setCommentsByJourney((prev) => {
-      const current = prev[journeyId] || [];
-      const next = { ...prev, [journeyId]: [entry, ...current] };
-      localStorage.setItem('michi-comments', JSON.stringify(next));
-      return next;
+  const updateProfile = async (updates) => {
+    const data = await apiFetch('/api/users/me/profile', {
+      method: 'PUT',
+      body: updates,
     });
-    showToast('Thought added');
-    fetch(apiUrl(`/api/journeys/${encodeURIComponent(journeyId)}/comments`), {
+    setUser(data.user);
+    await refreshJourneys();
+    showToast('Profile updated');
+    return data.user;
+  };
+
+  const toggleBookmark = async (id) => {
+    if (!user) {
+      showToast('Sign in to save paths to your atlas');
+      return null;
+    }
+    const prevJourneys = journeys;
+    setJourneys((list) =>
+      list.map((j) =>
+        j.id === id ? { ...j, isBookmarked: !j.isBookmarked } : j
+      )
+    );
+    try {
+      const res = await apiFetch(
+        `/api/journeys/${encodeURIComponent(id)}/bookmark`,
+        { method: 'POST' }
+      );
+      showToast(
+        res.bookmarked ? 'Saved to your atlas' : 'Removed from saved paths'
+      );
+      return res;
+    } catch (err) {
+      setJourneys(prevJourneys);
+      showToast(err.message);
+      return null;
+    }
+  };
+
+  const toggleLike = async (id) => {
+    if (!user) {
+      showToast('Sign in to like journeys');
+      return null;
+    }
+    const prevJourneys = journeys;
+    setJourneys((list) =>
+      list.map((j) => {
+        if (j.id !== id) return j;
+        const nextLiked = !j.isLiked;
+        const nextCount = Math.max(0, (j.likesCount || 0) + (nextLiked ? 1 : -1));
+        return {
+          ...j,
+          isLiked: nextLiked,
+          likesCount: nextCount,
+          likes:
+            nextCount >= 1000
+              ? `${(nextCount / 1000).toFixed(1).replace(/\.0$/, '')}k`
+              : String(nextCount),
+        };
+      })
+    );
+    try {
+      const res = await apiFetch(`/api/journeys/${encodeURIComponent(id)}/like`, {
+        method: 'POST',
+      });
+      setJourneys((list) =>
+        list.map((j) =>
+          j.id === id
+            ? {
+                ...j,
+                isLiked: res.liked,
+                likesCount: res.likesCount,
+                likes: res.likes,
+              }
+            : j
+        )
+      );
+      return res;
+    } catch (err) {
+      setJourneys(prevJourneys);
+      showToast(err.message);
+      return null;
+    }
+  };
+
+  const toggleFollow = async (handle) => {
+    if (!user) {
+      showToast('Sign in to follow travellers');
+      return null;
+    }
+    const res = await apiFetch(
+      `/api/users/${encodeURIComponent(handle)}/follow`,
+      { method: 'POST' }
+    );
+    showToast(res.following ? `Following ${handle}` : `Unfollowed ${handle}`);
+    return res;
+  };
+
+  const createJourney = async (payload) => {
+    const data = await apiFetch('/api/journeys', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        author: profile.name,
-        handle: profile.handle,
-        text: trimmed,
-      }),
-    }).catch(() => {});
+      body: payload,
+    });
+    await refreshJourneys();
+    showToast(
+      data.journey.status === 'draft'
+        ? 'Draft saved to your studio'
+        : 'Journey published to MICHI!'
+    );
+    return data.journey;
+  };
+
+  const updateJourney = async (id, payload) => {
+    const data = await apiFetch(`/api/journeys/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+    await refreshJourneys();
+    showToast('Journey updated');
+    return data.journey;
+  };
+
+  const deleteJourney = async (id) => {
+    await apiFetch(`/api/journeys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    await refreshJourneys();
+    showToast('Journey deleted');
   };
 
   return (
@@ -214,21 +229,23 @@ export function AppStateProvider({ children }) {
       value={{
         dark,
         toggleTheme,
-        journeys,
-        addJourney,
-        bookmarkedIds,
-        toggleBookmark,
-        likedIds,
-        toggleLike,
-        followedAuthors,
-        toggleFollow,
-        profile,
+        user,
+        isSignedIn: Boolean(user),
+        authLoading,
+        refreshAuth,
+        register,
+        login,
+        logout,
         updateProfile,
-        isSignedIn,
-        signIn,
-        signOut,
-        commentsByJourney,
-        addComment,
+        journeys,
+        refreshJourneys,
+        stats,
+        createJourney,
+        updateJourney,
+        deleteJourney,
+        toggleBookmark,
+        toggleLike,
+        toggleFollow,
         showToast,
       }}
     >

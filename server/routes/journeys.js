@@ -11,12 +11,18 @@ import {
 } from '../helpers.js';
 import { HERO_IMAGE } from '../../src/data/journeys.js';
 
+const stopPhotoSchema = z.object({
+  url: z.string().trim().min(1).max(500),
+  caption: z.string().trim().max(240).optional().default(''),
+});
+
 const stopSchema = z.object({
   name: z.string().trim().min(1, 'Stop name is required').max(120),
   day: z.string().trim().min(1).max(30).default('DAY 01'),
   mode: z.string().trim().min(1).max(60).default('on foot'),
-  note: z.string().trim().max(1000).default(''),
+  note: z.string().trim().max(5000).default(''),
   photoUrl: z.string().trim().max(500).optional().default(''),
+  photos: z.array(stopPhotoSchema).max(6).optional().default([]),
   lat: z.number().finite().nullable().optional(),
   lng: z.number().finite().nullable().optional(),
   type: z.enum(['start', 'waypoint', 'end']).optional(),
@@ -31,6 +37,8 @@ const journeyPayloadSchema = z.object({
   days: z.coerce.number().int().min(1).max(365).default(3),
   image: z.string().trim().max(500).optional(),
   summary: z.string().trim().min(1, 'Summary is required').max(4000),
+  storyContent: z.string().trim().max(40000).optional().default(''),
+  publishToFieldNotes: z.boolean().optional().default(false),
   status: z.enum(['published', 'draft']).default('published'),
   visibility: z
     .enum(['Public', 'Followers only', 'Private draft'])
@@ -56,28 +64,97 @@ function buildRouteLabel(routeStart, routeMid, routeEnd, stops) {
 }
 
 function insertStops(db, journeyId, stops) {
-  const stmt = db.prepare(`
+  const stopStmt = db.prepare(`
     INSERT INTO journey_stops (
       id, journey_id, position, name, day, mode, note, photo_url, lat, lng, type
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const photoStmt = db.prepare(`
+    INSERT INTO stop_photos (id, stop_id, url, caption, position)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
   stops.forEach((s, idx) => {
     const type =
       idx === 0 ? 'start' : idx === stops.length - 1 ? 'end' : 'waypoint';
-    stmt.run(
-      `${journeyId}-stop-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`,
+    const stopId = `${journeyId}-stop-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`;
+    const normalizedPhotos =
+      Array.isArray(s.photos) && s.photos.length > 0
+        ? s.photos
+        : s.photoUrl
+          ? [{ url: s.photoUrl, caption: '' }]
+          : [];
+    const primaryPhotoUrl = normalizedPhotos[0]?.url || '';
+
+    stopStmt.run(
+      stopId,
       journeyId,
       idx,
       s.name,
       s.day,
       s.mode,
       s.note || '',
-      s.photoUrl || '',
+      primaryPhotoUrl,
       s.lat ?? null,
       s.lng ?? null,
       type
     );
+
+    normalizedPhotos.forEach((p, pIdx) => {
+      photoStmt.run(
+        `${stopId}-pic-${pIdx + 1}-${crypto.randomUUID().slice(0, 6)}`,
+        stopId,
+        p.url,
+        p.caption || '',
+        pIdx
+      );
+    });
   });
+}
+
+function syncLinkedFieldNote(db, journeyId, userId, data, now) {
+  if (!data.publishToFieldNotes || !data.storyContent || data.storyContent.length < 20) {
+    return;
+  }
+  const existing = db
+    .prepare('SELECT id, slug FROM field_notes WHERE journey_id = ? AND author_id = ?')
+    .get(journeyId, userId);
+
+  if (existing) {
+    db.prepare(
+      `UPDATE field_notes
+       SET title = ?, excerpt = ?, content = ?, cover_image = ?, status = 'published', updated_at = ?
+       WHERE id = ?`
+    ).run(
+      data.title,
+      data.summary.slice(0, 300),
+      data.storyContent,
+      data.image || HERO_IMAGE,
+      now,
+      existing.id
+    );
+  } else {
+    const id = `fn_${crypto.randomUUID().slice(0, 8)}`;
+    const slug = `${slugify(data.title)}-${id.slice(-4)}`;
+    db.prepare(
+      `INSERT INTO field_notes (
+        id, slug, author_id, journey_id, title, excerpt, content,
+        cover_image, status, published_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?)`
+    ).run(
+      id,
+      slug,
+      userId,
+      journeyId,
+      data.title,
+      data.summary.slice(0, 300),
+      data.storyContent,
+      data.image || HERO_IMAGE,
+      now,
+      now,
+      now
+    );
+  }
 }
 
 export function createJourneysRouter(db) {
@@ -90,6 +167,7 @@ export function createJourneysRouter(db) {
     const tag = String(req.query.tag || '').trim();
     const duration = String(req.query.duration || '').trim();
     const savedOnly = req.query.savedOnly === 'true';
+    const followingOnly = req.query.followingOnly === 'true';
     const authorHandle = String(req.query.authorHandle || '').trim();
     const status = String(req.query.status || 'published').trim();
     const sort = String(req.query.sort || 'recent').trim();
@@ -133,6 +211,16 @@ export function createJourneysRouter(db) {
       }
       where.push(
         'EXISTS (SELECT 1 FROM journey_bookmarks jb WHERE jb.journey_id = j.id AND jb.user_id = ?)'
+      );
+      params.push(viewerId);
+    }
+
+    if (followingOnly) {
+      if (!viewerId) {
+        return res.json({ items: [], total: 0, page, limit, hasMore: false });
+      }
+      where.push(
+        'EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = j.author_id)'
       );
       params.push(viewerId);
     }
@@ -249,8 +337,8 @@ export function createJourneysRouter(db) {
         `INSERT INTO journeys (
           id, author_id, tag, route, route_start, route_end, title, days,
           stops_count, meta, image, likes_count, thoughts_count, summary,
-          status, visibility, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`
+          story_content, status, visibility, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         req.user.id,
@@ -264,6 +352,7 @@ export function createJourneysRouter(db) {
         meta,
         data.image || HERO_IMAGE,
         data.summary,
+        data.storyContent || '',
         effectiveStatus,
         data.visibility,
         now,
@@ -271,6 +360,9 @@ export function createJourneysRouter(db) {
       );
 
       insertStops(db, id, data.stops);
+      if (effectiveStatus === 'published') {
+        syncLinkedFieldNote(db, id, req.user.id, data, now);
+      }
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
@@ -318,7 +410,7 @@ export function createJourneysRouter(db) {
         `UPDATE journeys
          SET tag = ?, route = ?, route_start = ?, route_end = ?, title = ?,
              days = ?, stops_count = ?, meta = ?, image = ?, summary = ?,
-             status = ?, visibility = ?, updated_at = ?
+             story_content = ?, status = ?, visibility = ?, updated_at = ?
          WHERE id = ?`
       ).run(
         data.tag,
@@ -331,6 +423,7 @@ export function createJourneysRouter(db) {
         meta,
         data.image || existing.image,
         data.summary,
+        data.storyContent || '',
         effectiveStatus,
         data.visibility,
         now,
@@ -341,6 +434,9 @@ export function createJourneysRouter(db) {
         existing.id
       );
       insertStops(db, existing.id, data.stops);
+      if (effectiveStatus === 'published') {
+        syncLinkedFieldNote(db, existing.id, req.user.id, data, now);
+      }
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');

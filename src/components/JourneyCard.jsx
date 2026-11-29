@@ -1,32 +1,37 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bookmark, Heart } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 
-function formatLikes(baseCount, baseLabel, isLiked) {
-  if (!isLiked) return baseLabel;
-  const updated = baseCount + 1;
-  if (updated >= 1000) {
-    return `${(updated / 1000).toFixed(1)}k`;
-  }
-  return String(updated);
-}
+export default function JourneyCard({ journey, featured = false }) {
+  const { toggleBookmark, toggleLike } = useAppState();
+  const [isBookmarked, setIsBookmarked] = useState(Boolean(journey.isBookmarked));
+  const [isLiked, setIsLiked] = useState(Boolean(journey.isLiked));
+  const [likesLabel, setLikesLabel] = useState(journey.likes);
 
-export default function JourneyCard({ journey, featured = false, useProfileAuthor = false }) {
-  const { bookmarkedIds, toggleBookmark, likedIds, toggleLike } = useAppState();
-  const isBookmarked = bookmarkedIds.includes(journey.id);
-  const isLiked = likedIds.includes(journey.id);
-  const author = useProfileAuthor ? journey.profileAuthor : journey.author;
+  useEffect(() => {
+    setIsBookmarked(Boolean(journey.isBookmarked));
+    setIsLiked(Boolean(journey.isLiked));
+    setLikesLabel(journey.likes);
+  }, [journey.id, journey.isBookmarked, journey.isLiked, journey.likes]);
 
-  const handleBookmark = (e) => {
+  const author = journey.author || journey.profileAuthor;
+
+  const handleBookmark = async (e) => {
     e.preventDefault();
     e.stopPropagation();
-    toggleBookmark(journey.id);
+    const res = await toggleBookmark(journey.id);
+    if (res) setIsBookmarked(res.bookmarked);
   };
 
-  const handleLike = (e) => {
+  const handleLike = async (e) => {
     e.preventDefault();
     e.stopPropagation();
-    toggleLike(journey.id);
+    const res = await toggleLike(journey.id);
+    if (res) {
+      setIsLiked(res.liked);
+      setLikesLabel(res.likes);
+    }
   };
 
   return (
@@ -85,9 +90,20 @@ export default function JourneyCard({ journey, featured = false, useProfileAutho
         </div>
 
         <div className="mt-6 flex items-center justify-between border-t border-[var(--border)]/70 pt-4">
-          <Link to="/profile" className="flex items-center gap-2.5">
-            <span className="inline-flex size-8 items-center justify-center rounded-full bg-[var(--secondary)] text-xs font-bold text-[var(--foreground)]">
-              {author.initials}
+          <Link
+            to={`/profile/${encodeURIComponent(author.handle)}`}
+            className="flex items-center gap-2.5 hover:opacity-85"
+          >
+            <span className="inline-flex size-8 items-center justify-center overflow-hidden rounded-full bg-[var(--secondary)] text-xs font-bold text-[var(--foreground)]">
+              {author.avatarUrl ? (
+                <img
+                  src={author.avatarUrl}
+                  alt={author.name}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                author.initials
+              )}
             </span>
             <div className="leading-tight">
               <p className="text-xs font-bold text-[var(--foreground)]">{author.name}</p>
@@ -106,7 +122,7 @@ export default function JourneyCard({ journey, featured = false, useProfileAutho
               }`}
             >
               <Heart className={`size-3.5 ${isLiked ? 'fill-current' : ''}`} />
-              <span>{formatLikes(journey.likesCount, journey.likes, isLiked)}</span>
+              <span>{likesLabel}</span>
             </button>
 
             <Link

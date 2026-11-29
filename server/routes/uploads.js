@@ -72,6 +72,25 @@ export function createUploadsRouter() {
     });
   });
 
+  router.post('/uploads/batch', requireAuth, (req, res) => {
+    upload.array('files', 6)(req, res, (err) => {
+      if (err) {
+        return res.status(400).json({ error: err.message || 'Upload failed' });
+      }
+      const files = Array.isArray(req.files) ? req.files : [];
+      if (files.length === 0) {
+        return res.status(400).json({ error: 'No image files provided' });
+      }
+      res.status(201).json({
+        files: files.map((f) => ({
+          url: `/uploads/${f.filename}`,
+          filename: f.filename,
+          size: f.size,
+        })),
+      });
+    });
+  });
+
   router.get('/geocode', async (req, res) => {
     const q = String(req.query.q || '').trim();
     if (q.length < 2) {

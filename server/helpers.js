@@ -70,6 +70,13 @@ export function serializeJourney(db, row, viewerId = null) {
     )
     .get(row.author_id);
 
+  const photoStmt = db.prepare(
+    `SELECT id, url, caption, position
+     FROM stop_photos
+     WHERE stop_id = ?
+     ORDER BY position ASC`
+  );
+
   const stops = db
     .prepare(
       `SELECT id, position, name, day, mode, note, photo_url, lat, lng, type
@@ -78,18 +85,32 @@ export function serializeJourney(db, row, viewerId = null) {
        ORDER BY position ASC`
     )
     .all(row.id)
-    .map((s, idx, arr) => ({
-      id: s.id,
-      name: s.name,
-      day: s.day,
-      mode: s.mode,
-      note: s.note,
-      photoUrl: s.photo_url || '',
-      lat: s.lat,
-      lng: s.lng,
-      type: s.type,
-      index: idx > 0 && idx < arr.length - 1 ? idx : undefined,
-    }));
+    .map((s, idx, arr) => {
+      const dbPhotos = photoStmt.all(s.id).map((p) => ({
+        id: p.id,
+        url: p.url,
+        caption: p.caption || '',
+      }));
+      const photos =
+        dbPhotos.length > 0
+          ? dbPhotos
+          : s.photo_url
+            ? [{ id: `${s.id}-primary`, url: s.photo_url, caption: '' }]
+            : [];
+      return {
+        id: s.id,
+        name: s.name,
+        day: s.day,
+        mode: s.mode,
+        note: s.note,
+        photoUrl: photos[0]?.url || s.photo_url || '',
+        photos,
+        lat: s.lat,
+        lng: s.lng,
+        type: s.type,
+        index: idx > 0 && idx < arr.length - 1 ? idx : undefined,
+      };
+    });
 
   const isLiked = viewerId
     ? Boolean(
@@ -138,6 +159,25 @@ export function serializeJourney(db, row, viewerId = null) {
         avatarUrl: '',
       };
 
+  const previewComments = db
+    .prepare(
+      `SELECT c.id, c.text, c.created_at, u.name AS author_name, u.handle AS author_handle, u.initials AS author_initials
+       FROM comments c
+       JOIN users u ON u.id = c.user_id
+       WHERE c.journey_id = ?
+       ORDER BY c.created_at DESC
+       LIMIT 2`
+    )
+    .all(row.id)
+    .map((c) => ({
+      id: c.id,
+      author: c.author_name,
+      handle: c.author_handle,
+      initials: c.author_initials,
+      text: c.text,
+      time: relativeTime(c.created_at),
+    }));
+
   return {
     id: row.id,
     authorId: row.author_id,
@@ -155,7 +195,9 @@ export function serializeJourney(db, row, viewerId = null) {
     likes: formatLikesLabel(row.likes_count),
     likesCount: row.likes_count,
     thoughts: row.thoughts_count,
+    previewComments,
     summary: row.summary,
+    storyContent: row.story_content || '',
     status: row.status,
     visibility: row.visibility,
     isLiked,
@@ -163,6 +205,7 @@ export function serializeJourney(db, row, viewerId = null) {
     isFollowingAuthor,
     canEdit: Boolean(viewerId && viewerId === row.author_id),
     stops,
+    createdLabel: relativeTime(row.created_at),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

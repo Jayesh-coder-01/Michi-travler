@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { attachUser } from './auth.js';
 import { getConfig } from './config.js';
+import { relativeTime, serializeJourney } from './helpers.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createJourneysRouter } from './routes/journeys.js';
 import { createUsersRouter } from './routes/users.js';
@@ -85,6 +86,94 @@ export function createApp(db, options = {}) {
       .get().c;
     const stops = db.prepare('SELECT COUNT(*) AS c FROM journey_stops').get().c;
     res.json({ users, journeys, stops });
+  });
+
+  app.get('/api/bootstrap', (req, res) => {
+    const viewerId = req.user?.id || null;
+    const journeyRows = db
+      .prepare(
+        "SELECT * FROM journeys WHERE status = 'published' AND visibility = 'Public' ORDER BY created_at DESC"
+      )
+      .all();
+    const journeys = journeyRows.map((row) =>
+      serializeJourney(db, row, viewerId)
+    );
+
+    const profileUser =
+      (viewerId &&
+        db.prepare('SELECT * FROM users WHERE id = ?').get(viewerId)) ||
+      db.prepare("SELECT * FROM users WHERE handle = '@renfinds'").get() ||
+      db.prepare('SELECT * FROM users LIMIT 1').get();
+
+    const profile = profileUser
+      ? {
+          initials: profileUser.initials,
+          name: profileUser.name,
+          handle: profileUser.handle,
+          location: profileUser.location,
+          bio: profileUser.bio,
+          coverImage: profileUser.cover_image,
+          stats: [
+            { value: '14', label: 'journeys' },
+            { value: String(profileUser.countries_count || 8), label: 'countries' },
+            { value: '2.4k', label: 'followers' },
+            { value: '186', label: 'following' },
+          ],
+          tabs: ['Overview', 'Trips', 'Field notes', 'Photos', 'Videos'],
+        }
+      : null;
+
+    const commentRows = db
+      .prepare(
+        `SELECT c.*, u.name AS author_name, u.handle AS author_handle
+         FROM comments c
+         JOIN users u ON u.id = c.user_id
+         ORDER BY c.created_at DESC`
+      )
+      .all();
+    const commentsByJourney = {};
+    for (const c of commentRows) {
+      if (!commentsByJourney[c.journey_id]) {
+        commentsByJourney[c.journey_id] = [];
+      }
+      commentsByJourney[c.journey_id].push({
+        id: c.id,
+        author: c.author_name,
+        handle: c.author_handle,
+        text: c.text,
+        time: relativeTime(c.created_at),
+      });
+    }
+
+    const bookmarkedIds = viewerId
+      ? db
+          .prepare('SELECT journey_id FROM journey_bookmarks WHERE user_id = ?')
+          .all(viewerId)
+          .map((r) => r.journey_id)
+      : [];
+    const likedIds = viewerId
+      ? db
+          .prepare('SELECT journey_id FROM journey_likes WHERE user_id = ?')
+          .all(viewerId)
+          .map((r) => r.journey_id)
+      : [];
+    const followedAuthors = viewerId
+      ? db
+          .prepare(
+            `SELECT u.handle FROM follows f JOIN users u ON u.id = f.following_id WHERE f.follower_id = ?`
+          )
+          .all(viewerId)
+          .map((r) => r.handle)
+      : [];
+
+    res.json({
+      journeys,
+      profile,
+      commentsByJourney,
+      bookmarkedIds,
+      likedIds,
+      followedAuthors,
+    });
   });
 
   app.use('/api/auth', createAuthRouter(db));

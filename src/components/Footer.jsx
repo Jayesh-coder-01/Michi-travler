@@ -13,7 +13,7 @@ export default function Footer() {
           <span className="text-sm font-semibold">Every path has a story.</span>
         </Link>
         <p className="text-xs text-[var(--muted-foreground)]">
-          © 2025 MICHI · Built for the wayfinders
+          © {new Date().getFullYear()} MICHI · Built for the wayfinders
         </p>
       </div>
     </footer>

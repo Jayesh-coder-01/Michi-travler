@@ -6,7 +6,7 @@ import JourneyCard from '../components/JourneyCard';
 import { useAppState } from '../context/AppStateContext';
 
 export default function HomePage() {
-  const { journeys } = useAppState();
+  const { journeys, stats } = useAppState();
   const [featuredJourney, secondJourney, thirdJourney] = journeys;
 
   return (
@@ -59,21 +59,21 @@ export default function HomePage() {
             <div className="mt-12 flex flex-wrap items-center gap-8 border-t border-[var(--border)] pt-5 text-xs text-[var(--muted-foreground)]">
               <div>
                 <p className="font-heading text-xl font-bold text-[var(--foreground)]">
-                  12.8k
+                  {stats.users}
                 </p>
                 <p>travellers writing</p>
               </div>
               <div>
                 <p className="font-heading text-xl font-bold text-[var(--foreground)]">
-                  38k
+                  {stats.journeys}
                 </p>
                 <p>paths shared</p>
               </div>
               <div>
                 <p className="font-heading text-xl font-bold text-[var(--foreground)]">
-                  74
+                  {stats.stops}
                 </p>
-                <p>countries crossed</p>
+                <p>stops mapped</p>
               </div>
             </div>
           </div>

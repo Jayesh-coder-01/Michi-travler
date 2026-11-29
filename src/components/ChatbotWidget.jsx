@@ -8,7 +8,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { apiUrl } from '../lib/api';
+import { apiFetch } from '../lib/api';
 
 const STARTER_PROMPTS = [
   'Plan a 4-day slow train trip in Shikoku',
@@ -50,20 +50,15 @@ export default function ChatbotWidget() {
     setLoading(true);
 
     try {
-      const res = await fetch(apiUrl('/api/chat'), {
+      const data = await apiFetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           messages: nextMessages.map((m) => ({
             role: m.role,
             content: m.content,
           })),
-        }),
+        },
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Chat request failed');
-      }
       setMessages((prev) => [
         ...prev,
         { role: 'assistant', content: data.reply },

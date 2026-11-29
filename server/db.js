@@ -196,6 +196,7 @@ function createSchema(database) {
       likes_count INTEGER NOT NULL DEFAULT 0,
       thoughts_count INTEGER NOT NULL DEFAULT 0,
       summary TEXT NOT NULL,
+      story_content TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'published',
       visibility TEXT NOT NULL DEFAULT 'Public',
       created_at TEXT NOT NULL,
@@ -214,6 +215,14 @@ function createSchema(database) {
       lat REAL,
       lng REAL,
       type TEXT NOT NULL DEFAULT 'waypoint'
+    );
+
+    CREATE TABLE IF NOT EXISTS stop_photos (
+      id TEXT PRIMARY KEY,
+      stop_id TEXT NOT NULL REFERENCES journey_stops(id) ON DELETE CASCADE,
+      url TEXT NOT NULL,
+      caption TEXT NOT NULL DEFAULT '',
+      position INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS journey_likes (
@@ -282,10 +291,19 @@ function createSchema(database) {
     CREATE INDEX IF NOT EXISTS idx_journeys_status_created ON journeys(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_journeys_author ON journeys(author_id);
     CREATE INDEX IF NOT EXISTS idx_stops_journey ON journey_stops(journey_id, position);
+    CREATE INDEX IF NOT EXISTS idx_stop_photos_stop ON stop_photos(stop_id, position);
     CREATE INDEX IF NOT EXISTS idx_comments_journey ON comments(journey_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_field_notes_published ON field_notes(status, published_at DESC);
     CREATE INDEX IF NOT EXISTS idx_chat_threads_user ON chat_threads(user_id, updated_at DESC);
   `);
+
+  // Non-destructive column migration for existing databases
+  const journeyCols = database.prepare('PRAGMA table_info(journeys)').all();
+  if (!journeyCols.some((c) => c.name === 'story_content')) {
+    database.exec(
+      "ALTER TABLE journeys ADD COLUMN story_content TEXT NOT NULL DEFAULT '';"
+    );
+  }
 }
 
 export function seedDatabase(database) {

@@ -12,7 +12,7 @@ const NAV_ITEMS = [
 ];
 
 export default function Header() {
-  const { dark, toggleTheme, isSignedIn, signOut, profile, journeys } =
+  const { dark, toggleTheme, isSignedIn, logout, user, journeys } =
     useAppState();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -88,20 +88,28 @@ export default function Header() {
             {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </button>
 
-          {isSignedIn ? (
+          {isSignedIn && user ? (
             <div className="hidden items-center gap-1.5 sm:flex">
               <Link
                 to="/profile"
                 className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--card)] py-1 pl-1.5 pr-3 text-xs font-bold text-[var(--foreground)] hover:border-[var(--accent)]"
               >
-                <span className="inline-flex size-6 items-center justify-center rounded-full bg-[var(--accent)] text-[10px] font-extrabold text-[#141A18]">
-                  {profile.initials}
+                <span className="inline-flex size-6 items-center justify-center overflow-hidden rounded-full bg-[var(--accent)] text-[10px] font-extrabold text-[#141A18]">
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    user.initials
+                  )}
                 </span>
-                <span>{profile.name.split(' ')[0]}</span>
+                <span>{user.name.split(' ')[0]}</span>
               </Link>
               <button
                 type="button"
-                onClick={signOut}
+                onClick={logout}
                 aria-label="Sign out"
                 className="inline-flex size-9 items-center justify-center rounded-full text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)]"
               >
@@ -200,7 +208,7 @@ export default function Header() {
               <button
                 type="button"
                 onClick={() => {
-                  signOut();
+                  logout();
                   setMobileOpen(false);
                 }}
                 className="rounded-xl px-3 py-2 text-left text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--secondary)] sm:hidden"
